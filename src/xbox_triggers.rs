@@ -448,13 +448,35 @@ unsafe fn call_native(native: Native, args: &[u64]) -> [u64; 4] {
     c.ret
 }
 
+// Read seat data on the script thread only. A suspended script must
+// not leave a driving pulse active while the player zooms the map.
+static TRIGGERS_BLOCKED: AtomicBool = AtomicBool::new(true);
+static LAST_GAMEPLAY: AtomicU64 = AtomicU64::new(0);
+
+fn gameplay() -> bool {
+    crate::vehicle::in_world() && crate::mouselook::pad_gameplay()
+}
+
+fn allow_seat(seat: crate::vehicle::Seat, in_vehicle: bool) -> bool {
+    use crate::vehicle::Seat;
+    match seat {
+        Seat::Driver | Seat::BoatDriver | Seat::AircraftPilot => in_vehicle,
+        Seat::None => !in_vehicle,
+        Seat::Passenger | Seat::DronePilot => false,
+    }
+}
+
+fn fresh_gameplay(playing: bool, age_ms: u64) -> bool {
+    playing && age_ms < 250
+}
+
 fn script_tick() {
     if !HOOKED.load(Ordering::Acquire)
         || !DRIVING.load(Ordering::Acquire)
-        || !vehicle_sim_enabled()
         || test_mode()
-        || !crate::vehicle::in_world()
+        || !gameplay()
     {
+        TRIGGERS_BLOCKED.store(true, Ordering::Release);
         ENGINE.with(|e| e.borrow_mut().reset());
         VEHICLE_LT.store(0, Ordering::Relaxed);
         VEHICLE_RT.store(0, Ordering::Relaxed);
@@ -495,7 +517,10 @@ fn script_tick() {
             }
         }
     };
-    let sample = sample.unwrap_or_default();
+    let allowed = sample.as_ref().is_some_and(|s| allow_seat(crate::vehicle::seat(), s.valid));
+    TRIGGERS_BLOCKED.store(!allowed, Ordering::Release);
+    LAST_GAMEPLAY.store(now_ms(), Ordering::Release);
+    let sample = sample.filter(|_| allowed && vehicle_sim_enabled()).unwrap_or_default();
     let config = Config::with_gain(gain());
     let (lt, rt) = ENGINE.with(|e| e.borrow_mut().update(&sample, &config));
     VEHICLE_LT.store(lt.to_bits(), Ordering::Relaxed);
@@ -627,7 +652,9 @@ fn output_loop() {
             test_levels(now_ms())
         } else {
             let now = Feedback::current();
-            if !now.enabled() || !crate::vehicle::in_world() {
+            let hooked = HOOKED.load(Ordering::Acquire);
+            let age = now_ms().saturating_sub(LAST_GAMEPLAY.load(Ordering::Acquire));
+            if !now.enabled() || !fresh_gameplay(gameplay(), if hooked { age } else { 0 }) {
                 ps5_sim[0].reset();
                 ps5_sim[1].reset();
                 (0.0, 0.0, 0.0, 0.0)
@@ -635,40 +662,46 @@ fn output_loop() {
                 let grip = GRIP.load(Ordering::Relaxed);
                 let low = shape_grip(f32::from((grip >> 16) as u16) / 65535.0);
                 let high = shape_grip(f32::from(grip as u16) / 65535.0);
-                let trig_ok = TRIGGER_GEN.load(Ordering::Acquire) == (now.raw() | 1);
-                let (t_lt, t_rt) = if trig_ok {
-                    (load_f32(&TITLE_LT), load_f32(&TITLE_RT))
+                if hooked && TRIGGERS_BLOCKED.load(Ordering::Acquire) {
+                    ps5_sim[0].reset();
+                    ps5_sim[1].reset();
+                    (low, high, 0.0, 0.0)
                 } else {
-                    (0.0, 0.0)
-                };
-                let (v_lt, v_rt, p_lt, p_rt) = {
-                    let (p_lt, p_rt) = if ps5_sim_enabled() {
-                        let [eff_l, eff_r] = *PS5_EFFECTS
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        let (pull_l, pull_r) = pad_triggers();
-                        let now_t = now_ms();
-                        let g = gain();
-                        (
-                            (ps5_sim[0].update(eff_l, pull_l, now_t, dt) * g).clamp(0.0, 1.0),
-                            (ps5_sim[1].update(eff_r, pull_r, now_t, dt) * g).clamp(0.0, 1.0),
-                        )
+                    let trig_ok = TRIGGER_GEN.load(Ordering::Acquire) == (now.raw() | 1);
+                    let (t_lt, t_rt) = if trig_ok {
+                        (load_f32(&TITLE_LT), load_f32(&TITLE_RT))
                     } else {
                         (0.0, 0.0)
                     };
-                    let (v_lt, v_rt) = if vehicle_sim_enabled() {
-                        (load_f32(&VEHICLE_LT), load_f32(&VEHICLE_RT))
-                    } else {
-                        (0.0, 0.0)
+                    let (v_lt, v_rt, p_lt, p_rt) = {
+                        let (p_lt, p_rt) = if ps5_sim_enabled() {
+                            let [eff_l, eff_r] = *PS5_EFFECTS
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            let (pull_l, pull_r) = pad_triggers();
+                            let now_t = now_ms();
+                            let g = gain();
+                            (
+                                (ps5_sim[0].update(eff_l, pull_l, now_t, dt) * g).clamp(0.0, 1.0),
+                                (ps5_sim[1].update(eff_r, pull_r, now_t, dt) * g).clamp(0.0, 1.0),
+                            )
+                        } else {
+                            (0.0, 0.0)
+                        };
+                        let (v_lt, v_rt) = if vehicle_sim_enabled() {
+                            (load_f32(&VEHICLE_LT), load_f32(&VEHICLE_RT))
+                        } else {
+                            (0.0, 0.0)
+                        };
+                        (v_lt, v_rt, p_lt, p_rt)
                     };
-                    (v_lt, v_rt, p_lt, p_rt)
-                };
-                (
-                    low,
-                    high,
-                    v_lt.max(p_lt).max(t_lt),
-                    v_rt.max(p_rt).max(t_rt),
-                )
+                    (
+                        low,
+                        high,
+                        v_lt.max(p_lt).max(t_lt),
+                        v_rt.max(p_rt).max(t_rt),
+                    )
+                }
             }
         };
         let _ = p.SetVibration(GamepadVibration {
@@ -1048,6 +1081,23 @@ impl Ps5Channel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn passenger_and_transitions_are_silent() {
+        use crate::vehicle::Seat;
+        for occupied in [true, false] {
+            assert!(!allow_seat(Seat::Passenger, occupied));
+            assert_eq!(allow_seat(Seat::Driver, occupied), occupied);
+            assert_eq!(allow_seat(Seat::None, occupied), !occupied);
+        }
+    }
+
+    #[test]
+    fn map_and_stale_script_stop_feedback() {
+        assert!(!fresh_gameplay(false, 0));
+        assert!(!fresh_gameplay(true, 250));
+        assert!(fresh_gameplay(true, 20));
+    }
 
     #[test]
     fn ps5_weapon_and_feedback_simulate_triggers() {
