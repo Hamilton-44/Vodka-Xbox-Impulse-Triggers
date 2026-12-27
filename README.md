@@ -1,5 +1,11 @@
 # Xbox Impulse Triggers for Vodka 0.9.2
 
+## v1.0.1
+
+打开地图和缩放时四马达静默。乘坐 RydeMe 或其他车辆时关闭扳机反馈，保留握把振动。升级前请先用 v1.0.0 的 uninstall.bat 卸载旧版，再安装新版。
+
+Map and zoom screens mute all four motors. Passengers in RydeMe and other vehicles keep grip rumble with silent triggers. To upgrade, run the v1.0.0 uninstaller before installing v1.0.1.
+
 ## 中文
 
 仅适用于 Windows x64 的原版 Vodka 0.9.2 和游戏零售版 1.0.2.1（b99f876b74d4a77f）。只连接一只支持扳机马达的 Xbox One / Series 手柄，使用 USB 或蓝牙，确保 Windows.Gaming.Input 与 XInput 0 号槽都能识别它。保留默认键鼠模块，设置 LARP_MNK=0 会使游戏状态检测失效，四马达保持静默。
@@ -43,7 +49,7 @@ For original Vodka 0.9.2 on Windows x64 with retail game build 1.0.2.1 (b99f876b
 ## SHA-256
 
 - 原版 / Original vodka.exe `286FD48DE30C2EE1638CFD88CF37002E3E44A0B69317090CFB2F46845283426D`
-- 合成版 / Patched vodka-0.9.2-xbox-triggers.exe `1043F255EBE78CF380F3BFC4DE14278AC7D36D0B677F333D54624D3E79871744`
+- 合成版 / Patched vodka-0.9.2-xbox-triggers.exe `52A28F8B1A958A4F706EA22A78A4244510A84D2BB16332B15D406A69B3E7CF5C`
 
 ## 自行编译 / Build from source
 
