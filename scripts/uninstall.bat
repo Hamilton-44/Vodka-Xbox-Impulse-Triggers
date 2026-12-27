@@ -10,7 +10,7 @@ exit /b %rc%
 $ErrorActionPreference = 'Stop'
 $kit = Split-Path -LiteralPath $env:MOD_SCRIPT
 $name = 'vodka-0.9.2-xbox-triggers.exe'
-$expected = '1043F255EBE78CF380F3BFC4DE14278AC7D36D0B677F333D54624D3E79871744'
+$expected = '52A28F8B1A958A4F706EA22A78A4244510A84D2BB16332B15D406A69B3E7CF5C'
 function Test-VodkaFolder($folder) {
     $folder -and (Test-Path -LiteralPath (Join-Path $folder 'vodka.exe') -PathType Leaf) -and
         (Test-Path -LiteralPath (Join-Path $folder 'launcher-config.json') -PathType Leaf)
